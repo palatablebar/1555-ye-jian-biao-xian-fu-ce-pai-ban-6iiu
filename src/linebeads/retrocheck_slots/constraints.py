@@ -15,8 +15,8 @@ class WorkOrder:
             raise ValueError('处置工位与单据不匹配')
 
 
-def apply_retrocheck_slots(roads, admit: Callable, wait: Callable):
-    probe_tally = Counter()
+def apply_retrocheck_slots(roads, admit: Callable, wait: Callable, initial_usage=None):
+    probe_tally = Counter(initial_usage or {})
     for segment in roads:
         light, age, humidity, cars, beads, surface = segment.assessment.raw.input_values
         route = segment.job.cohort

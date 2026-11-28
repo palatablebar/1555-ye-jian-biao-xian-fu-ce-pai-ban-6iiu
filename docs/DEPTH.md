@@ -15,7 +15,8 @@ AI/ML · 传统ML · 中型
 | M5 | 夜测回放 | 回放误差及可信区间 | `src/linebeads/night_accuracy/service.py` | `tests/test_night_accuracy.py` |
 | M6 | 季节分组 | 差异定位和外推审查 | `src/linebeads/seasonal_mix/service.py` | `tests/test_seasonal_mix.py` |
 | M7 | 复测工位 | 硬规则与额度分配 | `src/linebeads/retrocheck_slots/service.py` | `tests/test_retrocheck_slots.py` |
-| M8 | 标线留证 | 单据及额度证据 | `src/linebeads/marking_evidence/service.py` | `tests/test_marking_evidence.py` |
+| M8 | 回放整改 | 漏查补单与两类工位对账 | `src/linebeads/replay_rectification/service.py` | `tests/test_replay_rectification.py` |
+| M9 | 标线留证 | 单据及额度证据 | `src/linebeads/marking_evidence/service.py` | `tests/test_marking_evidence.py` |
 
 ## 深度登记
 
@@ -30,3 +31,7 @@ AI/ML · 传统ML · 中型
 | TRAP-44 | 校准样本不足 | 分派前转人工判读并保留原因 | `src/linebeads/night_accuracy/service.py` | `tests/test_night_accuracy.py::test_empty_calibration_requires_review` |
 | TRAP-53 | 单条推断与混批 | 复用冻结参数，各条估计完全一致 | `src/linebeads/bead_kernel/service.py` | `tests/test_bead_kernel.py::test_input_batch_invariance` |
 | TRAP-54 | 特征版本与模型不配对 | 拒绝继续推断并要求重拟合 | `src/linebeads/bead_kernel/service.py` | `tests/test_bead_kernel.py::test_mismatched_model_input_version_fails` |
+| TRAP-61 | 整改挤掉原已分派的实绩超线单 | 原超线单先入保住集并预占配时，整改只在追加额度内排 | `src/linebeads/replay_rectification/service.py` | `tests/test_replay_rectification.py::test_originally_dispatched_over_line_tickets_are_protected` |
+| TRAP-62 | 纠偏腾出工位跨作业区挪用 | 纠偏工位按作业区留用，跨区缺口只能加班 | `src/linebeads/replay_rectification/service.py` | `tests/test_replay_rectification.py::test_reclaimed_slots_are_scoped_to_same_cohort` |
+| TRAP-63 | 整改换序结论漂移 | 漏查单按规则命中、偏差、单号确定性排序，重跑逐单一致 | `src/linebeads/replay_rectification/service.py` | `tests/test_replay_rectification.py::test_input_order_does_not_change_rectification` |
+| TRAP-64 | 候补/受阻整改单预占工位 | 未排单两类工位占用必须为零，凭证只在已排时对账 | `src/linebeads/replay_rectification/contracts.py` | `tests/test_replay_rectification.py::test_pending_rectification_order_cannot_hold_slots` |

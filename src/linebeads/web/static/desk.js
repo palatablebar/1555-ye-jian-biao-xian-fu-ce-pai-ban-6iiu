@@ -161,6 +161,7 @@ function redraw(data) {
     if (focus === 'record') focus = 6;
     byId('stamp').textContent = data.run_id;
     byId('capacity').value = data.capacity;
+    byId('overtime').value = data.overtime ?? 0;
     byId('mode').value = data.mode;
     byId('kpis').replaceChildren(...data.metrics.map(item => {
         const result = node('div',undefined,'kpi');
@@ -208,7 +209,8 @@ byId('scenario').addEventListener('submit',async (event) => {
     submit.disabled = true;
     appendStatus('正在复算');
     try {
-        const data = {capacity:byId('capacity').valueAsNumber,strategy:byId('mode').value};
+        const data = {capacity:byId('capacity').valueAsNumber,strategy:byId('mode').value,
+            overtime:byId('overtime').valueAsNumber};
         const result = await requestResult('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...currentBatch,...data})});
         redraw(result);
         appendStatus('处置方案已更新');

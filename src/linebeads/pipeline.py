@@ -9,6 +9,8 @@ from .bead_kernel import service as model_service
 from .night_accuracy import service as calibration_service
 from .seasonal_mix import service as monitor_service
 from .retrocheck_slots import service as dispatch_service
+from .retrocheck_slots.contracts import Policy
+from .replay_rectification import service as rectification_service
 from .marking_evidence import service as audit_service
 from .surface_windows import contracts as window_contract
 
@@ -20,6 +22,7 @@ MODULES = (('lane_samples', '路段测点'),
  ('night_accuracy', '夜测回放'),
  ('seasonal_mix', '季节分组'),
  ('retrocheck_slots', '复测工位'),
+ ('replay_rectification', '回放整改'),
  ('marking_evidence', '标线留证'))
 DISPLAY = {'title': '夜间标线复测排班',
  'object_name': '标线路段',
@@ -81,9 +84,11 @@ def replay_metrics(report):
     return result
 
 
-def execute(documents, capacity=12, mode='balanced', *, as_of=96):
+def execute(documents, capacity=12, mode='balanced', *, as_of=96, overtime=3):
     if type(as_of) is not int or not 91 <= as_of <= 3650:
         raise ValueError('请输入 91 至 3650 之间的整数工日')
+    if type(overtime) is not int or not 0 <= overtime <= 60:
+        raise ValueError('追加工位须是 0 至 60 的整数')
     if type(documents) not in (list,tuple):
         raise ValueError('提交对象应为行业单据序列')
     if not documents or len(documents)>2500:
@@ -107,6 +112,13 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     drift = monitor_service.scan_current(baseline,features.live,apply_stamp)
     checked_live=grader(scored)
     allocation = dispatch_service.plan_jobs(checked_live,drift.domain,capacity,mode)
+    # 回放窗口当夜试算派工：作为漏查整改的对账基准，复用同一冻结估计与同套规则。
+    replay_trial = dispatch_service.plan_jobs(evaluated, frozenset(), capacity, mode)
+    replay_tickets = rectification_service.collect_replay_tickets(evaluated, replay_trial)
+    replay_values = {item.raw.key: item.raw.input_values for item in evaluated}
+    rectification = rectification_service.plan_rectification(
+        replay_tickets, replay_values, overtime,
+        Policy.select(capacity, mode).group_quota, base_capacity=capacity)
     closed = audit_service.close_batch(tuple(documents),intake,windows,allocation,apply_stamp,kernel.name,mode)
     performance = calibration_service.performance(evaluated)
     states = dict(closed.totals.states)
@@ -120,7 +132,7 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     vectors = {item.key: item for item in features.live}
     row_list = rows_for(allocation, scored, vectors)
     operating_rows = dispatch_service.operating_ledger(row_list)
-    overtime = calibration_service.boundary_diagnostics(evaluated, 25)
+    boundary_report = calibration_service.boundary_diagnostics(evaluated, 25)
     sector = calibration_service.sector_replay(evaluated, 25)
     operating_shift = monitor_service.shop_floor_shift(features.train, features.live)
     field_evidence = audit_service.sign_field_evidence(row_list, allocation)
@@ -132,10 +144,15 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         stage_at(1, f'拟合 {len(windows.train)} 条，校准 {len(windows.calibration)} 条，回放 {len(windows.replay)} 条', cohort_service.window_evidence(windows) + cohort_service.readiness_evidence(windows, as_of)),
         stage_at(2, '特征转换版本 ' + state.fingerprint, features_glance),
         stage_at(3, kernel.name, weight_rows + model_service.inspection_rows(kernel, features) + comparison_rows(scored)),
-        stage_at(4, f'{fitted_calibration.method} · {performance.status} · {performance.count} 条回放实绩', calibration_service.calibration_evidence(performance) + [overtime] + sector),
+        stage_at(4, f'{fitted_calibration.method} · {performance.status} · {performance.count} 条回放实绩', calibration_service.calibration_evidence(performance) + [boundary_report] + sector),
         stage_at(5, f'{drift.status} · {len(drift.domain)} 张单据需外推判读', monitor_service.shift_evidence(drift, coverage) + operating_shift),
         stage_at(6, f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位', dispatch_service.action_evidence(allocation) + dispatch_service.operating_group(checked_live, allocation)),
-        stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
+        stage_at(7, f'追加额度 {overtime} 工位 · 保住 {len(rectification.protected)} 张实绩超线单 · 补回 {sum(1 for o in rectification.orders if o.state == "整改已排")} 张漏查',
+                 rectification_service.fund_summary(rectification)
+                 + [{'分区台账': g.cohort, '纠偏腾出': g.reclaimed, '已用纠偏': g.correction_used,
+                     '加班上限': g.overtime_cap, '已用加班': g.overtime_used} for g in rectification.group_ledger]
+                 + rectification_service.rectification_evidence(rectification)),
+        stage_at(8, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
     ]
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '标线干面对照单'
@@ -150,9 +167,10 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         current = vectors[row['key']]
         row['alternatives'] = feature_service.render_interventions(current, state, estimate)
         row['joint_experiments'] = feature_service.render_joint_experiments(current,state,estimate)
-    details[7]['records'].extend(audit_service.site_checklist(row_list))
-    details[7]['records'].extend(audit_service.intervention_summary(row_list))
-    overview_report = {'capacity' : capacity, 'mode': mode, 'as_of': as_of, 'sample_hash': closed.batch_hash,
+    details[8]['records'].extend(audit_service.site_checklist(row_list))
+    details[8]['records'].extend(audit_service.intervention_summary(row_list))
+    overview_report = {'capacity' : capacity, 'mode': mode, 'as_of': as_of, 'overtime': overtime,
+              'sample_hash': closed.batch_hash,
               'policy_hash': closed.policy_hash, 'feature_stamp': state.fingerprint,
               'model': kernel.name, 'run_id': closed.stamp, 'object_name': DISPLAY['object_name'],
               'unit': DISPLAY['unit'], 'sections': details, 'flow_counts': list(states.items()),
@@ -165,6 +183,6 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     return overview_report
 
 
-def preview(capacity=12, mode='balanced'):
+def preview(capacity=12, mode='balanced', *, overtime=3):
     fixture = open_fixture()
-    return execute(fixture['records'], capacity, mode, as_of=fixture['as_of'])
+    return execute(fixture['records'], capacity, mode, as_of=fixture['as_of'], overtime=overtime)

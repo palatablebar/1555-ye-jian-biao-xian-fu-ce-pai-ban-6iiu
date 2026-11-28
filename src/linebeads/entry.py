@@ -14,17 +14,19 @@ app.config['MAX_CONTENT_LENGTH'] = 1_500_000
 app.json.sort_keys = False
 
 
-def validate_parameters(capacity, strategy):
+def validate_parameters(capacity, strategy, overtime=3):
     if type(capacity) is not int or not 1 <= capacity <= 60:
         raise ValueError('额度应是 1 到 60 的整数')
     if not isinstance(strategy, str) or strategy not in {'balanced', 'focus'}:
         raise ValueError('策略应是 balanced 或 focus')
-    return capacity, strategy
+    if type(overtime) is not int or not 0 <= overtime <= 60:
+        raise ValueError('追加工位应是 0 到 60 的整数')
+    return capacity, strategy, overtime
 
 
 @lru_cache(maxsize=8)
-def sample(capacity=12, strategy='balanced'):
-    return preview(capacity, strategy)
+def sample(capacity=12, strategy='balanced', overtime=3):
+    return preview(capacity, strategy, overtime=overtime)
 
 
 @app.get('/')
@@ -46,18 +48,19 @@ def overview():
 def run_case():
     try:
         posted = request.get_json()
-        if not isinstance(posted, dict) or posted.keys() - {'capacity', 'strategy', 'records', 'as_of'}:
+        if not isinstance(posted, dict) or posted.keys() - {'capacity', 'strategy', 'records', 'as_of', 'overtime'}:
             raise ValueError('请求字段无效')
         mode = posted.get('strategy', 'balanced')
-        capacity, strategy = validate_parameters(posted.get('capacity', 12), mode)
+        capacity, strategy, overtime = validate_parameters(
+            posted.get('capacity', 12), mode, posted.get('overtime', 3))
         if 'records' not in posted:
             if 'as_of' in posted:
                 raise ValueError('导入截止日需要同时提交 records')
-            return jsonify(sample(capacity, strategy))
+            return jsonify(sample(capacity, strategy, overtime))
         as_of = posted.get('as_of', 96)
         if type(as_of) is not int or not 91 <= as_of <= 3650:
             raise ValueError('截止日须在第 91 日后')
-        return jsonify(execute(posted['records'], capacity, strategy, as_of=as_of))
+        return jsonify(execute(posted['records'], capacity, strategy, as_of=as_of, overtime=overtime))
     except (BadRequest, UnsupportedMediaType):
         return jsonify(code='INVALID_JSON', message='请提交 JSON 对象'), 400
     except ValueError as issue:
@@ -73,10 +76,14 @@ def stage_detail(stage):
         raw = request.args.get('capacity', '12')
         if not re.fullmatch(r'[0-9]{1,2}', raw):
             raise ValueError('额度应是 1 到 60 的整数')
-        capacity, strategy = validate_parameters(int(raw), request.args.get('strategy', 'balanced'))
+        overtime_raw = request.args.get('overtime', '3')
+        if not re.fullmatch(r'[0-9]{1,2}', overtime_raw):
+            raise ValueError('追加工位应是 0 到 60 的整数')
+        capacity, strategy, overtime = validate_parameters(
+            int(raw), request.args.get('strategy', 'balanced'), int(overtime_raw))
     except ValueError as issue:
         return jsonify(code='INVALID_BATCH', message=str(issue)), 422
-    result = sample(capacity, strategy)
+    result = sample(capacity, strategy, overtime)
     return jsonify(run_id=result['run_id'], **result['sections'][mapping[stage]])
 
 
@@ -91,6 +98,7 @@ def main():
     runner = commands.add_parser('evaluate', help='复算一个班次，并输出处置单与审计证据')
     runner.add_argument('--capacity', type=int, default=12)
     runner.add_argument('--strategy', choices=('balanced', 'focus'), default='balanced')
+    runner.add_argument('--overtime', type=int, default=3, help='班长给的追加工位额度（0–60）')
     runner.add_argument('--input', type=Path)
     runner.add_argument('--output', type=Path)
     server = commands.add_parser('serve', help='打开本地工作台')
@@ -102,12 +110,14 @@ def main():
         serve(app, host='0.0.0.0', port=args.port, threads=4)
         return
     try:
-        capacity, strategy = validate_parameters(args.capacity, args.strategy)
+        capacity, strategy, overtime = validate_parameters(
+            args.capacity, args.strategy, args.overtime)
         if args.input:
             custom = open_fixture(args.input)
-            result = execute(custom['records'], capacity, strategy, as_of=custom.get('as_of', 96))
+            result = execute(custom['records'], capacity, strategy,
+                             as_of=custom.get('as_of', 96), overtime=overtime)
         else:
-            result = sample(capacity, strategy)
+            result = sample(capacity, strategy, overtime)
     except (ValueError, OSError) as issue:
         parser.error(str(issue))
     output = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + '\n'

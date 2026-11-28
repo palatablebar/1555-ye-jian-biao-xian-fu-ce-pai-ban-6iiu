@@ -39,6 +39,7 @@
       <form id="scenario" class="scenario">
         <div class="scenario-label"><strong>{{ display.action }}</strong><span>{{ display.resource }}</span></div>
         <label for="capacity">额度</label><input type="number" id="capacity" min="1" max="60" step="1" value="12" required>
+        <label for="overtime">追加工位</label><input type="number" id="overtime" min="0" max="60" step="1" value="3" required>
         <label for="mode" class="sr-only">派单策略</label>
         <select id="mode"><option value="balanced">分区均衡</option><option value="focus">集中复核</option></select>
         <button type="submit" id="apply" disabled>复算安排</button>
